@@ -1,0 +1,493 @@
+<!DOCTYPE html>
+<html lang="id" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>XAU/USD AI Signal Terminal — Vengetic & OpenAgentic</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/lightweight-charts@4.2.3/dist/lightweight-charts.standalone.production.js"></script>
+  <style>
+    body { background: #090d16; color: #e2e8f0; font-family: system-ui, -apple-system, sans-serif; }
+    .card { background: rgba(15, 23, 42, 0.9); border: 1px solid rgba(51, 65, 85, 0.8); }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+  <header class="border-b border-slate-800 bg-slate-950 sticky top-0 z-30">
+    <div class="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-2.5">
+        <div class="w-9 h-9 rounded-lg bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-400 font-bold">Au</div>
+        <div>
+          <div class="flex items-center gap-2">
+            <h1 class="font-bold text-base text-white">XAU/USD AI Signal Terminal</h1>
+            <span id="dataSourceBadge" class="text-[11px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700">MEMUAT...</span>
+          </div>
+          <p class="text-xs text-slate-400">Twelve Data + Vengetic (Main) & OpenAgentic (Backup)</p>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2 text-xs">
+        <div id="primaryPill" class="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800">
+          Main: <strong id="primaryName" class="text-white">Vengetic</strong> <span id="primaryLat" class="text-emerald-400">--</span>
+        </div>
+        <div id="backupPill" class="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800">
+          Backup: <strong id="backupName" class="text-white">OpenAgentic</strong> <span id="backupLat" class="text-sky-400">STANDBY</span>
+        </div>
+        <button id="btnOpenSettings" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white border border-slate-700 font-semibold">
+          Konfigurasi API
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <div id="alertBanner" class="hidden bg-amber-500/15 border-b border-amber-500/40 text-amber-200 text-xs px-4 py-2 text-center"></div>
+
+  <main class="max-w-7xl w-full mx-auto px-4 py-5 grid grid-cols-1 lg:grid-cols-12 gap-5 flex-1">
+    <section class="lg:col-span-8 flex flex-col gap-4">
+      <div class="card rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-1.5">
+          <button data-tf="5min" class="tf-btn px-2.5 py-1 rounded text-xs font-semibold bg-slate-800 text-slate-300">M5</button>
+          <button data-tf="15min" class="tf-btn px-2.5 py-1 rounded text-xs font-semibold bg-amber-500 text-slate-950">M15</button>
+          <button data-tf="30min" class="tf-btn px-2.5 py-1 rounded text-xs font-semibold bg-slate-800 text-slate-300">M30</button>
+          <button data-tf="1h" class="tf-btn px-2.5 py-1 rounded text-xs font-semibold bg-slate-800 text-slate-300">H1</button>
+          <button data-tf="4h" class="tf-btn px-2.5 py-1 rounded text-xs font-semibold bg-slate-800 text-slate-300">H4</button>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <select id="aiModeSelect" class="bg-slate-900 border border-slate-700 text-xs text-slate-200 rounded-lg px-2.5 py-1.5">
+            <option value="failover">Mode: Main -> Backup Failover</option>
+            <option value="consensus">Mode: Consensus (Keduanya Sepakat)</option>
+          </select>
+          <button id="btnScanNow" class="px-4 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs flex items-center gap-2">
+            <span id="scanSpinner" class="hidden w-3.5 h-3.5 border-2 border-slate-950 border-t-transparent rounded-full animate-spin"></span>
+            <span>Analisa Sinyal AI</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div class="card rounded-xl p-3">
+          <div class="text-[11px] text-slate-400">Harga XAU/USD</div>
+          <div id="livePriceVal" class="text-lg font-bold text-white mt-0.5">----.--</div>
+          <div id="trendBiasVal" class="text-[11px] text-amber-400 mt-0.5">--</div>
+        </div>
+        <div class="card rounded-xl p-3">
+          <div class="text-[11px] text-slate-400">ATR(14) & RSI(14)</div>
+          <div id="atrRsiVal" class="text-base font-bold text-slate-100 mt-0.5">$-- / --</div>
+          <div class="text-[11px] text-slate-400 mt-0.5">Volatilitas</div>
+        </div>
+        <div class="card rounded-xl p-3">
+          <div class="text-[11px] text-slate-400">EMA 20 / EMA 50</div>
+          <div id="emaVal" class="text-sm font-bold text-sky-300 mt-1">---- / ----</div>
+          <div class="text-[11px] text-slate-400 mt-0.5">Trend Dinamis</div>
+        </div>
+        <div class="card rounded-xl p-3">
+          <div class="text-[11px] text-slate-400">Sesi Waktu (WIB)</div>
+          <div id="sessionNameVal" class="text-xs font-bold text-emerald-400 mt-1">--</div>
+          <div id="sessionNoteVal" class="text-[11px] text-slate-400 mt-0.5 truncate">--</div>
+        </div>
+      </div>
+
+      <div class="card rounded-xl p-3">
+        <div id="chartContainer" class="w-full h-[380px] rounded-lg overflow-hidden"></div>
+      </div>
+
+      <div class="card rounded-xl p-4">
+        <div class="flex items-center justify-between mb-2">
+          <h2 class="text-sm font-bold text-white">Jurnal Sinyal Harian</h2>
+          <button id="btnClearHistory" class="text-xs text-slate-400 hover:text-rose-400">Reset</button>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left text-xs">
+            <thead class="text-slate-400 border-b border-slate-800">
+              <tr>
+                <th class="py-2">Waktu</th>
+                <th class="py-2">TF</th>
+                <th class="py-2">Sinyal</th>
+                <th class="py-2">Entry</th>
+                <th class="py-2">SL / TP1</th>
+                <th class="py-2">AI</th>
+                <th class="py-2 text-right">Hasil</th>
+              </tr>
+            </thead>
+            <tbody id="historyBody" class="divide-y divide-slate-800"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <aside class="lg:col-span-4 flex flex-col gap-4">
+      <div id="signalCard" class="card rounded-xl p-4 border-t-4 border-t-slate-600">
+        <div class="flex justify-between items-start">
+          <div>
+            <span class="text-[11px] text-slate-400 uppercase">Keputusan AI</span>
+            <div class="flex items-center gap-2 mt-1">
+              <span id="actionBadge" class="text-2xl font-extrabold text-white">SIAP SCAN</span>
+              <span id="confBadge" class="text-xs px-2 py-0.5 rounded bg-slate-800 text-slate-300">--%</span>
+            </div>
+          </div>
+          <span id="execByBadge" class="text-xs font-semibold text-amber-400">--</span>
+        </div>
+
+        <p id="setupTypeText" class="text-xs text-slate-300 mt-2">Klik <strong>Analisa Sinyal AI</strong> untuk mulai memindai chart.</p>
+        <div id="guardrailBox" class="hidden mt-3 p-2.5 rounded-lg bg-amber-500/15 border border-amber-500/40 text-amber-200 text-xs break-words"></div>
+
+        <div class="grid grid-cols-2 gap-2.5 mt-4">
+          <div class="p-2.5 rounded-lg bg-slate-900 border border-slate-800">
+            <span class="text-[10px] text-slate-400 block">ENTRY</span>
+            <span id="entryVal" class="text-sm font-bold text-white">----.--</span>
+          </div>
+          <div class="p-2.5 rounded-lg bg-slate-900 border border-slate-800">
+            <span class="text-[10px] text-slate-400 block">RISK : REWARD</span>
+            <span id="rrVal" class="text-sm font-bold text-amber-400">1 : --</span>
+          </div>
+          <div class="p-2.5 rounded-lg bg-rose-950/30 border border-rose-900/50">
+            <span class="text-[10px] text-rose-300 block">STOP LOSS</span>
+            <span id="slVal" class="text-sm font-bold text-rose-400">----.--</span>
+            <span id="slPipsVal" class="text-[10px] text-rose-300/80 block">-- pips</span>
+          </div>
+          <div class="p-2.5 rounded-lg bg-emerald-950/30 border border-emerald-900/50">
+            <span class="text-[10px] text-emerald-300 block">TAKE PROFIT 1 / 2</span>
+            <span id="tp1Val" class="text-sm font-bold text-emerald-400">----.--</span>
+            <span id="tp2Val" class="text-[10px] text-emerald-300/80 block">TP2: ----.--</span>
+          </div>
+        </div>
+
+        <ul id="reasoningList" class="mt-4 space-y-1.5 text-xs text-slate-300 list-disc pl-4">
+          <li>Menunggu analisa...</li>
+        </ul>
+      </div>
+
+      <div class="card rounded-xl p-4">
+        <h2 class="text-sm font-bold text-white mb-2">Kalkulator Lot Aman (1% Risiko)</h2>
+        <div class="grid grid-cols-2 gap-2.5 text-xs">
+          <div>
+            <label class="text-slate-400 block mb-1">Modal ($ USD)</label>
+            <input id="balInput" type="number" value="500" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white" />
+          </div>
+          <div>
+            <label class="text-slate-400 block mb-1">Risiko (%)</label>
+            <input id="riskInput" type="number" value="1.0" step="0.1" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white" />
+          </div>
+        </div>
+        <div class="mt-3 p-3 rounded-lg bg-slate-900 border border-slate-800 flex justify-between items-center">
+          <div>
+            <span class="text-[11px] text-slate-400 block">Rekomendasi Lot</span>
+            <span id="lotVal" class="text-lg font-bold text-amber-400">0.01 Lot</span>
+          </div>
+          <div class="text-right">
+            <span class="text-[11px] text-slate-400 block">Maksimal Rugi</span>
+            <span id="maxRiskVal" class="text-sm font-bold text-rose-400">-$5.00</span>
+          </div>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <div id="settingsModal" class="hidden fixed inset-0 z-50 bg-slate-950/85 flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-xl w-full p-5 max-h-[90vh] overflow-y-auto space-y-3 text-xs">
+      <div class="flex justify-between items-center border-b border-slate-800 pb-2">
+        <h2 class="text-base font-bold text-white">Konfigurasi API & Test Koneksi AI</h2>
+        <button id="btnCloseSettings" class="text-slate-400 hover:text-white">Tutup ✕</button>
+      </div>
+
+      <div>
+        <label class="text-slate-300 block mb-1">Twelve Data API Key</label>
+        <input id="cfgTdKey" type="password" placeholder="API Key Twelve Data..." class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white" />
+      </div>
+
+      <div class="p-3 rounded-xl bg-slate-950 border border-amber-500/30 space-y-2">
+        <div class="flex justify-between items-center">
+          <span class="font-bold text-amber-400">1. MAIN LINK (Vengetic)</span>
+          <button id="btnModelsP" class="px-2 py-1 rounded bg-slate-800 text-slate-200">Cek Model</button>
+        </div>
+        <input id="cfgPUrl" type="text" value="https://api.vengetic.biz.id/v1" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white" />
+        <input id="cfgPModel" type="text" placeholder="Model ID (contoh: gpt-5.6-terracotta)" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white" />
+        <input id="cfgPKey" type="password" placeholder="API Key Vengetic..." class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white" />
+        <div id="modelsListP" class="hidden text-[11px] text-slate-300"></div>
+      </div>
+
+      <div class="p-3 rounded-xl bg-slate-950 border border-sky-500/30 space-y-2">
+        <div class="flex justify-between items-center">
+          <span class="font-bold text-sky-400">2. BACKUP LINK (OpenAgentic)</span>
+          <button id="btnModelsB" class="px-2 py-1 rounded bg-slate-800 text-slate-200">Cek Model</button>
+        </div>
+        <input id="cfgBUrl" type="text" value="https://openagentic.id/api/v1" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white" />
+        <input id="cfgBModel" type="text" placeholder="Model ID (contoh: glm-5.3-flash)" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white" />
+        <input id="cfgBKey" type="password" placeholder="API Key OpenAgentic..." class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white" />
+        <div id="modelsListB" class="hidden text-[11px] text-slate-300"></div>
+      </div>
+
+      <div id="testBox" class="hidden p-3 rounded-lg bg-slate-950 border border-slate-800 text-[11px] space-y-1"></div>
+
+      <div class="flex justify-between pt-2">
+        <button id="btnTestAI" class="px-3.5 py-2 rounded-lg bg-sky-500/20 text-sky-300 border border-sky-500/40 font-semibold">Test Koneksi AI</button>
+        <button id="btnSaveSettings" class="px-4 py-2 rounded-lg bg-amber-500 text-slate-950 font-bold">Simpan</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let currentTf = "15min", chart, candleSeries, ema20Series, ema50Series, priceLines = [], latestSig = null;
+    const STORE_CFG = "xauusd_cfg_v1", STORE_HIST = "xauusd_hist_v1";
+
+    const getCfg = () => { try { return JSON.parse(localStorage.getItem(STORE_CFG) || "{}"); } catch { return {}; } };
+    const getHeaders = () => {
+      const c = getCfg(), h = {};
+      if (c.tdKey) h["x-twelvedata-key"] = c.tdKey;
+      return h;
+    };
+    const getOverrides = () => {
+      const c = getCfg();
+      return {
+        primary: { baseUrl: c.pUrl || "https://api.vengetic.biz.id/v1", model: c.pModel || "", apiKey: c.pKey || "" },
+        backup: { baseUrl: c.bUrl || "https://openagentic.id/api/v1", model: c.bModel || "", apiKey: c.bKey || "" }
+      };
+    };
+
+    function initChart() {
+      const el = document.getElementById("chartContainer");
+      chart = LightweightCharts.createChart(el, {
+        layout: { background: { type: "solid", color: "#0b1120" }, textColor: "#94a3b8" },
+        grid: { vertLines: { color: "#1e293b" }, horzLines: { color: "#1e293b" } },
+        timeScale: { timeVisible: true, secondsVisible: false }
+      });
+      candleSeries = chart.addCandlestickSeries({ upColor: "#10b981", downColor: "#f43f5e", borderUpColor: "#10b981", borderDownColor: "#f43f5e", wickUpColor: "#10b981", wickDownColor: "#f43f5e" });
+      ema20Series = chart.addLineSeries({ color: "#fbbf24", lineWidth: 1.5, priceLineVisible: false });
+      ema50Series = chart.addLineSeries({ color: "#38bdf8", lineWidth: 1.5, priceLineVisible: false });
+      window.addEventListener("resize", () => chart.applyOptions({ width: el.clientWidth }));
+    }
+
+    function calcLot() {
+      const bal = Math.max(10, Number(document.getElementById("balInput").value || 500));
+      const risk = Math.max(0.1, Number(document.getElementById("riskInput").value || 1));
+      const maxDollar = (bal * risk) / 100;
+      document.getElementById("maxRiskVal").textContent = `-$${maxDollar.toFixed(2)}`;
+      let dist = 3.0;
+      if (latestSig && latestSig.entryPrice && latestSig.stopLoss) {
+        const d = Math.abs(latestSig.entryPrice - latestSig.stopLoss);
+        if (d >= 0.5) dist = d;
+      }
+      const lot = Math.max(0.01, Math.floor((maxDollar / (dist * 100)) * 100) / 100);
+      document.getElementById("lotVal").textContent = `${lot.toFixed(2)} Lot`;
+    }
+
+    function renderHistory() {
+      const items = JSON.parse(localStorage.getItem(STORE_HIST) || "[]");
+      const tbody = document.getElementById("historyBody");
+      if (!items.length) {
+        tbody.innerHTML = `<tr><td colspan="7" class="py-3 text-center text-slate-500">Belum ada riwayat sinyal.</td></tr>`;
+        return;
+      }
+      tbody.innerHTML = items.map((it) => `
+        <tr>
+          <td class="py-2">${it.time}</td>
+          <td class="py-2">${it.tf}</td>
+          <td class="py-2 font-bold ${it.action === "BUY" ? "text-emerald-400" : "text-rose-400"}">${it.action}</td>
+          <td class="py-2">$${it.entry}</td>
+          <td class="py-2">${it.sl} / ${it.tp1}</td>
+          <td class="py-2 text-slate-400">${it.ai}</td>
+          <td class="py-2 text-right"><button onclick="toggleOutcome(${it.id})" class="px-2 py-0.5 rounded bg-slate-800 border border-slate-700">${it.outcome}</button></td>
+        </tr>`).join("");
+    }
+
+    window.toggleOutcome = (id) => {
+      const ord = ["OPEN", "WIN", "LOSS", "BE"];
+      const items = JSON.parse(localStorage.getItem(STORE_HIST) || "[]").map((it) =>
+        it.id === id ? { ...it, outcome: ord[(ord.indexOf(it.outcome) + 1) % ord.length] } : it
+      );
+      localStorage.setItem(STORE_HIST, JSON.stringify(items));
+      renderHistory();
+    };
+
+    function updateProviders(p) {
+      if (!p) return;
+      document.getElementById("primaryName").textContent = p.primary.name;
+      document.getElementById("primaryLat").textContent = p.primary.status === "DOWN" ? "DOWN" : (p.primary.lastLatencyMs ? p.primary.lastLatencyMs + "ms" : "READY");
+      document.getElementById("backupName").textContent = p.backup.name;
+      document.getElementById("backupLat").textContent = p.backup.status === "DOWN" ? "DOWN" : (p.backup.lastLatencyMs ? p.backup.lastLatencyMs + "ms" : "STANDBY");
+    }
+
+    function updateMarket(market, quant) {
+      const badge = document.getElementById("dataSourceBadge");
+      badge.textContent = market.source === "TWELVE_DATA_LIVE" ? "TWELVE DATA LIVE" : "SIMULASI";
+      const banner = document.getElementById("alertBanner");
+      if (market.warning) { banner.textContent = market.warning; banner.classList.remove("hidden"); }
+      else banner.classList.add("hidden");
+
+      candleSeries.setData(market.candles);
+      ema20Series.setData(quant.chartOverlays.ema20Series);
+      ema50Series.setData(quant.chartOverlays.ema50Series);
+
+      document.getElementById("livePriceVal").textContent = `$${quant.currentPrice.toFixed(2)}`;
+      document.getElementById("trendBiasVal").textContent = quant.indicators.trendBias;
+      document.getElementById("atrRsiVal").textContent = `$${quant.indicators.atr14} / ${quant.indicators.rsi14}`;
+      document.getElementById("emaVal").textContent = `${quant.indicators.ema20} / ${quant.indicators.ema50}`;
+      document.getElementById("sessionNameVal").textContent = quant.sessionInfo.session;
+      document.getElementById("sessionNoteVal").textContent = quant.sessionInfo.note;
+    }
+
+    async function loadMarket() {
+      const res = await fetch(`/api/market?interval=${currentTf}`, { headers: getHeaders() });
+      const data = await res.json();
+      if (data.ok) updateMarket(data.market, data.quant);
+    }
+
+    async function analyzeNow() {
+      const btn = document.getElementById("btnScanNow");
+      const sp = document.getElementById("scanSpinner");
+      btn.disabled = true; sp.classList.remove("hidden");
+      try {
+        const res = await fetch("/api/analyze", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...getHeaders() },
+          body: JSON.stringify({ interval: currentTf, mode: document.getElementById("aiModeSelect").value, overrides: getOverrides() })
+        });
+        const data = await res.json();
+        if (!data.ok) throw new Error(data.error);
+
+        updateMarket(data.market, data.quant);
+        updateProviders(data.providers);
+
+        const sig = data.ai.signal;
+        latestSig = sig;
+        const badge = document.getElementById("actionBadge");
+        badge.textContent = sig.action;
+        badge.className = `text-2xl font-extrabold ${sig.action === "BUY" ? "text-emerald-400" : sig.action === "SELL" ? "text-rose-400" : "text-amber-400"}`;
+        document.getElementById("confBadge").textContent = `${sig.confidence}%`;
+        document.getElementById("execByBadge").textContent = data.ai.activeProvider;
+        document.getElementById("setupTypeText").textContent = sig.setupType;
+
+        const gBox = document.getElementById("guardrailBox");
+        const warns = [sig.guardrailTriggered, ...(data.ai.failoverEvents || [])].filter(Boolean);
+        if (warns.length) { gBox.textContent = warns.join(" | "); gBox.classList.remove("hidden"); }
+        else gBox.classList.add("hidden");
+
+        document.getElementById("entryVal").textContent = `$${Number(sig.entryPrice).toFixed(2)}`;
+        document.getElementById("rrVal").textContent = `1 : ${sig.riskRewardRatio}`;
+        document.getElementById("slVal").textContent = `$${Number(sig.stopLoss).toFixed(2)}`;
+        document.getElementById("slPipsVal").textContent = `${sig.slPips} pips`;
+        document.getElementById("tp1Val").textContent = `$${Number(sig.takeProfit1).toFixed(2)}`;
+        document.getElementById("tp2Val").textContent = `TP2: $${Number(sig.takeProfit2).toFixed(2)}`;
+        document.getElementById("reasoningList").innerHTML = (sig.reasoning || []).map((r) => `<li>${r}</li>`).join("");
+
+        priceLines.forEach((l) => { try { candleSeries.removePriceLine(l); } catch {} });
+        priceLines = [
+          candleSeries.createPriceLine({ price: Number(sig.entryPrice), color: "#fbbf24", lineWidth: 2, title: "ENTRY" }),
+          candleSeries.createPriceLine({ price: Number(sig.stopLoss), color: "#f43f5e", lineWidth: 2, lineStyle: 2, title: "SL" }),
+          candleSeries.createPriceLine({ price: Number(sig.takeProfit1), color: "#10b981", lineWidth: 2, lineStyle: 2, title: "TP1" })
+        ];
+        calcLot();
+
+        if (sig.action === "BUY" || sig.action === "SELL") {
+          const hist = JSON.parse(localStorage.getItem(STORE_HIST) || "[]");
+          hist.unshift({
+            id: Date.now(),
+            time: new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }),
+            tf: currentTf,
+            action: sig.action,
+            entry: Number(sig.entryPrice).toFixed(2),
+            sl: Number(sig.stopLoss).toFixed(2),
+            tp1: Number(sig.takeProfit1).toFixed(2),
+            ai: data.ai.activeProvider,
+            outcome: "OPEN"
+          });
+          localStorage.setItem(STORE_HIST, JSON.stringify(hist.slice(0, 20)));
+          renderHistory();
+        }
+      } catch (err) {
+        alert("Error: " + err.message);
+      } finally {
+        btn.disabled = false; sp.classList.add("hidden");
+      }
+    }
+
+    document.addEventListener("DOMContentLoaded", async () => {
+      initChart(); renderHistory(); calcLot();
+      document.querySelectorAll(".tf-btn").forEach((b) => b.addEventListener("click", () => {
+        document.querySelectorAll(".tf-btn").forEach((x) => x.className = "tf-btn px-2.5 py-1 rounded text-xs font-semibold bg-slate-800 text-slate-300");
+        b.className = "tf-btn px-2.5 py-1 rounded text-xs font-semibold bg-amber-500 text-slate-950";
+        currentTf = b.dataset.tf;
+        loadMarket();
+      }));
+      document.getElementById("btnScanNow").addEventListener("click", analyzeNow);
+      document.getElementById("balInput").addEventListener("input", calcLot);
+      document.getElementById("riskInput").addEventListener("input", calcLot);
+      document.getElementById("btnClearHistory").addEventListener("click", () => { localStorage.removeItem(STORE_HIST); renderHistory(); });
+
+      document.getElementById("btnOpenSettings").addEventListener("click", () => {
+        const c = getCfg();
+        document.getElementById("cfgTdKey").value = c.tdKey || "";
+        document.getElementById("cfgPUrl").value = c.pUrl || "https://api.vengetic.biz.id/v1";
+        document.getElementById("cfgPModel").value = c.pModel || "";
+        document.getElementById("cfgPKey").value = c.pKey || "";
+        document.getElementById("cfgBUrl").value = c.bUrl || "https://openagentic.id/api/v1";
+        document.getElementById("cfgBModel").value = c.bModel || "";
+        document.getElementById("cfgBKey").value = c.bKey || "";
+        document.getElementById("settingsModal").classList.remove("hidden");
+      });
+      document.getElementById("btnCloseSettings").addEventListener("click", () => document.getElementById("settingsModal").classList.add("hidden"));
+      document.getElementById("btnSaveSettings").addEventListener("click", () => {
+        localStorage.setItem(STORE_CFG, JSON.stringify({
+          tdKey: document.getElementById("cfgTdKey").value.trim(),
+          pUrl: document.getElementById("cfgPUrl").value.trim(),
+          pModel: document.getElementById("cfgPModel").value.trim(),
+          pKey: document.getElementById("cfgPKey").value.trim(),
+          bUrl: document.getElementById("cfgBUrl").value.trim(),
+          bModel: document.getElementById("cfgBModel").value.trim(),
+          bKey: document.getElementById("cfgBKey").value.trim()
+        }));
+        document.getElementById("settingsModal").classList.add("hidden");
+        loadMarket();
+      });
+
+      document.getElementById("btnTestAI").addEventListener("click", async () => {
+        const box = document.getElementById("testBox");
+        box.classList.remove("hidden");
+        box.textContent = "Menguji koneksi server Vercel ke Vengetic & OpenAgentic...";
+        const res = await fetch("/api/test-providers", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            overrides: {
+              primary: { baseUrl: document.getElementById("cfgPUrl").value.trim(), model: document.getElementById("cfgPModel").value.trim() || "gpt-5.6-terracotta", apiKey: document.getElementById("cfgPKey").value.trim() },
+              backup: { baseUrl: document.getElementById("cfgBUrl").value.trim(), model: document.getElementById("cfgBModel").value.trim() || "glm-5.3-flash", apiKey: document.getElementById("cfgBKey").value.trim() }
+            }
+          })
+        });
+        const d = await res.json();
+        box.innerHTML = `
+          <div class="${d.primary.ok ? "text-emerald-400" : "text-rose-400"}">MAIN (${d.primary.name}): ${d.primary.ok ? "ONLINE " + d.primary.latencyMs + "ms" : d.primary.error}</div>
+          <div class="${d.backup.ok ? "text-emerald-400" : "text-rose-400"}">BACKUP (${d.backup.name}): ${d.backup.ok ? "ONLINE " + d.backup.latencyMs + "ms" : d.backup.error}</div>`;
+        updateProviders(d.providers);
+      });
+
+      const checkModels = async (slot) => {
+        const out = document.getElementById(slot === "backup" ? "modelsListB" : "modelsListP");
+        out.classList.remove("hidden"); out.textContent = "Mengambil daftar model...";
+        const res = await fetch("/api/models", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            slot,
+            overrides: {
+              primary: { baseUrl: document.getElementById("cfgPUrl").value.trim(), apiKey: document.getElementById("cfgPKey").value.trim() },
+              backup: { baseUrl: document.getElementById("cfgBUrl").value.trim(), apiKey: document.getElementById("cfgBKey").value.trim() }
+            }
+          })
+        });
+        const d = await res.json();
+        if (!d.ok) { out.textContent = "Error: " + d.error; return; }
+        out.innerHTML = "Klik model: " + d.models.slice(0, 12).map((m) =>
+          `<button type="button" onclick="document.getElementById('${slot === "backup" ? "cfgBModel" : "cfgPModel"}').value='${m}'" class="m-0.5 px-1.5 py-0.5 rounded bg-slate-800 hover:bg-amber-500 hover:text-black">${m}</button>`
+        ).join("");
+      };
+      document.getElementById("btnModelsP").addEventListener("click", () => checkModels("primary"));
+      document.getElementById("btnModelsB").addEventListener("click", () => checkModels("backup"));
+
+      const h = await (await fetch("/api/health")).json();
+      if (h.ok) updateProviders(h.providers);
+      await loadMarket();
+    });
+  </script>
+</body>
+</html>
