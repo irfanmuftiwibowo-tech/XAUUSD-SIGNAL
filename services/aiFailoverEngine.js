@@ -502,7 +502,7 @@ function buildQuantContext(candles, interval) {
   };
 }
 
-async function fetchWithTimeout(url, options = {}, timeoutMs = 25000) {
+async function fetchWithTimeout(url, options = {}, timeoutMs = 35000) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -639,7 +639,6 @@ function extractSignalJson(rawText) {
     }
   }
 
-  // Fallback jika JSON terpotong di akhir respons
   const actMatch = cleaned.match(/"(?:action|signal|decision)"\s*:\s*"([^"]+)"/i);
   if (actMatch) {
     const normAct = normalizeActionWord(actMatch[1]);
@@ -660,7 +659,7 @@ function extractSignalJson(rawText) {
         stopLoss: numField("stopLoss"),
         takeProfit1: numField("takeProfit1"),
         takeProfit2: numField("takeProfit2"),
-        reasoning: ["Output JSON dipulihkan otomatis dari respons panjang model."]
+        reasoning: ["Output JSON dipulihkan otomatis dari respons model."]
       };
     }
   }
@@ -716,37 +715,22 @@ function sanitizeSignal(sig, quant) {
   return out;
 }
 
-async function callSingleProvider(provider, quant, timeoutMs = 25000) {
+async function callSingleProvider(provider, quant, timeoutMs = 35000) {
   if (!provider.apiKey) throw new Error(`API Key ${provider.name} belum diisi`);
   const startTime = Date.now();
   const prompt = `Output ONLY valid raw JSON (no markdown, no explanation, no <think>).
-Analyze XAU/USD SMC data and return:
-{
-  "action": "BUY" | "SELL" | "WAIT",
-  "confidence": 0-100,
-  "setupType": "Nama pola SMC spesifik",
-  "marketPhase": "Fase struktur market",
-  "entryPrice": number,
-  "entryZoneLow": number,
-  "entryZoneHigh": number,
-  "stopLoss": number,
-  "takeProfit1": number,
-  "takeProfit2": number,
-  "takeProfit3": number,
-  "reasoning": ["Alasan SMC & OB/FVG", "Alasan HMA 55 & Chandelier Exit", "Alasan Fibonacci", "Alasan Sesi & ATR"],
-  "invalidationNote": "Harga pembatalan setup",
-  "alternativeScenario": "Skenario cadangan"
-}
-Rules: If market is sideways/choppy or Risk:Reward TP1 < 1.8 set action="WAIT".
-Market Data: ${JSON.stringify({
-    timeframe: quant.interval,
+Return:
+{"action":"BUY"|"SELL"|"WAIT","confidence":0-100,"setupType":"string","marketPhase":"string","entryPrice":number,"entryZoneLow":number,"entryZoneHigh":number,"stopLoss":number,"takeProfit1":number,"takeProfit2":number,"takeProfit3":number,"reasoning":["poin 1","poin 2","poin 3"],"invalidationNote":"string","alternativeScenario":"string"}
+Rules: If choppy/sideways or Risk:Reward TP1 < 1.8 set action="WAIT".
+Data: ${JSON.stringify({
+    tf: quant.interval,
     price: quant.currentPrice,
-    indicators: quant.indicators,
-    structure: quant.structure,
-    smcZones: quant.smc.zones.slice(0, 4),
-    fibonacci: quant.fibonacci,
-    session: quant.sessionInfo,
-    recentCandles: quant.recent20Candles.slice(-10)
+    ind: quant.indicators,
+    struct: quant.structure,
+    zones: quant.smc.zones.slice(0, 3),
+    fib: quant.fibonacci,
+    sess: quant.sessionInfo.session,
+    candles: quant.recent20Candles.slice(-6)
   })}`;
 
   const res = await fetchWithTimeout(
@@ -756,16 +740,17 @@ Market Data: ${JSON.stringify({
       headers: {
         "Content-Type": "application/json",
         Accept: "application/json",
-        "User-Agent": "XAUUSD-AI-Terminal/2.1",
+        "User-Agent": "XAUUSD-AI-Terminal/2.2",
         Authorization: `Bearer ${provider.apiKey}`
       },
       body: JSON.stringify({
         model: provider.model,
         stream: false,
         temperature: 0.1,
-        max_tokens: 2500,
+        reasoning_effort: "low",
+        max_tokens: 1800,
         messages: [
-          { role: "system", content: "You are an institutional XAU/USD SMC trading JSON API. Output strictly one valid JSON object and nothing else." },
+          { role: "system", content: "You are a fast XAU/USD SMC JSON API. Output strictly one compact JSON object without thinking text." },
           { role: "user", content: prompt }
         ]
       })
@@ -803,7 +788,7 @@ async function generateResilientSignal(quant, mode = "failover", overrides = {})
 
   if (mode === "primary-only") {
     try {
-      const pRes = await callSingleProvider(primary, quant, 30000);
+      const pRes = await callSingleProvider(primary, quant, 40000);
       return { mode, activeProvider: pRes.providerName, model: pRes.model, latencyMs: pRes.latencyMs, failoverUsed: false, failoverEvents: [], signal: pRes.signal };
     } catch (e1) {
       providerTelemetry.primary.status = "DOWN";
@@ -819,7 +804,7 @@ async function generateResilientSignal(quant, mode = "failover", overrides = {})
     }
   } else if (mode === "consensus") {
     const [r1, r2] = await Promise.allSettled([
-      callSingleProvider(primary, quant, 25000),
+      callSingleProvider(primary, quant, 35000),
       callSingleProvider(backup, quant, 25000)
     ]);
     const pRes = r1.status === "fulfilled" ? r1.value : null;
@@ -863,7 +848,7 @@ async function generateResilientSignal(quant, mode = "failover", overrides = {})
     }
   } else {
     try {
-      const pRes = await callSingleProvider(primary, quant, 15000);
+      const pRes = await callSingleProvider(primary, quant, 35000);
       return {
         mode: "failover",
         activeProvider: pRes.providerName,
@@ -875,9 +860,9 @@ async function generateResilientSignal(quant, mode = "failover", overrides = {})
       };
     } catch (e1) {
       providerTelemetry.primary.status = "DOWN";
-      events.push(`Main (${primary.name}) error: ${e1.message}`);
+      events.push(`Info Failover: ${primary.name} dialihkan ke ${backup.name} (${e1.message})`);
       try {
-        const bRes = await callSingleProvider(backup, quant, 25000);
+        const bRes = await callSingleProvider(backup, quant, 20000);
         return {
           mode: "failover",
           activeProvider: bRes.providerName,
@@ -924,17 +909,18 @@ async function testProviderConnection(provider) {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "User-Agent": "XAUUSD-AI-Terminal/2.1",
+          "User-Agent": "XAUUSD-AI-Terminal/2.2",
           Authorization: `Bearer ${provider.apiKey}`
         },
         body: JSON.stringify({
           model: provider.model,
           stream: false,
+          reasoning_effort: "low",
           max_tokens: 150,
           messages: [{ role: "user", content: "Reply with exact word: OK" }]
         })
       },
-      20000
+      30000
     );
     const ms = Date.now() - t0;
     const raw = await res.text();
@@ -959,11 +945,11 @@ async function fetchAvailableModels(baseUrl, apiKey) {
     {
       headers: {
         Accept: "application/json",
-        "User-Agent": "XAUUSD-AI-Terminal/2.1",
+        "User-Agent": "XAUUSD-AI-Terminal/2.2",
         Authorization: `Bearer ${apiKey.trim()}`
       }
     },
-    12000
+    15000
   );
   const raw = await res.text();
   if (!res.ok) throw new Error(`HTTP ${res.status}: ${raw.slice(0, 140)}`);
