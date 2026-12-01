@@ -894,7 +894,7 @@
       await loadMarket();
     });
   </script>
-<!-- Auto-Refresh Chart (5 Menit) & Auto-Analisa AI Agent (10m / 5m / 15m) -->
+<!-- Auto-Refresh Chart + Auto-Save Hasil Agent AI -->
 <script>
 (function () {
   const CHART_SEC = 300; // Chart auto-refresh setiap 5 menit
@@ -904,14 +904,178 @@
     { label: "15m", sec: 900 },
     { label: "OFF", sec: 0 }
   ];
+  const STORAGE_KEY = "xau_saved_ai_panel_v1";
 
   let chartOn = localStorage.getItem("xau_auto_chart") !== "false";
-  let aiModeIdx = Number(localStorage.getItem("xau_auto_ai_idx") ?? 0); // Default 10 menit
+  let aiModeIdx = Number(localStorage.getItem("xau_auto_ai_idx") ?? 0);
   if (isNaN(aiModeIdx) || aiModeIdx < 0 || aiModeIdx >= AI_MODES.length) aiModeIdx = 0;
 
   let chartRemain = CHART_SEC;
   let aiRemain = AI_MODES[aiModeIdx].sec;
+  let isRestoring = false;
 
+  // --- 1. SISTEM PENYIMPAN & PEMULIH HASIL AGENT AI ---
+  function getDomPath(el) {
+    if (!el || el === document.body) return null;
+    if (el.id) return "#" + CSS.escape(el.id);
+    const parts = [];
+    let curr = el;
+    while (curr && curr !== document.body && curr.nodeType === 1) {
+      let selector = curr.tagName.toLowerCase();
+      if (curr.id) {
+        parts.unshift("#" + CSS.escape(curr.id));
+        break;
+      }
+      let sib = curr, nth = 1;
+      while ((sib = sib.previousElementSibling)) {
+        if (sib.tagName === curr.tagName) nth++;
+      }
+      selector += `:nth-of-type(${nth})`;
+      parts.unshift(selector);
+      curr = curr.parentElement;
+    }
+    return parts.join(" > ");
+  }
+
+  function findAiSignalContainer() {
+    const known = document.querySelector(
+      "#aiResult, #signalResult, #aiSignalCard, #signalCard, #analysisResult, #aiOutput, [data-ai-result]"
+    );
+    if (known) return known;
+
+    const candidates = Array.from(document.querySelectorAll("div, section, article")).filter((el) => {
+      if (el.id === "xau-auto-scheduler" || el.closest("#xau-auto-scheduler")) return false;
+      const htmlLen = el.innerHTML.length;
+      if (htmlLen < 180 || htmlLen > 18000) return false;
+      const txt = el.innerText || "";
+      const hasAction = /\b(BUY|SELL|WAIT)\b/.test(txt);
+      const hasLevels = /(Entry|Stop\s*Loss|Take\s*Profit|TP1|Confidence|Skor)/i.test(txt);
+      const isNotWholePage = !txt.includes("Konfigurasi API") && !txt.includes("Analisa Sinyal AI");
+      return hasAction && hasLevels && isNotWholePage;
+    });
+
+    candidates.sort((a, b) => a.innerHTML.length - b.innerHTML.length);
+    return candidates[0] || null;
+  }
+
+  function saveAiPanelState() {
+    if (isRestoring) return;
+    const container = findAiSignalContainer();
+    if (!container) return;
+    const txt = container.innerText || "";
+    if (/Menganalisa|Loading|Memproses|Timeout|Failed to parse/i.test(txt)) return;
+
+    const path = getDomPath(container);
+    if (!path) return;
+
+    const timeWib = new Date().toLocaleTimeString("id-ID", {
+      timeZone: "Asia/Jakarta",
+      hour: "2-digit",
+      minute: "2-digit"
+    });
+
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        path,
+        html: container.innerHTML,
+        savedAt: timeWib
+      })
+    );
+  }
+
+  function restoreAiPanelState() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return;
+      const saved = JSON.parse(raw);
+      if (!saved?.path || !saved?.html) return;
+
+      const target = document.querySelector(saved.path);
+      if (!target) return;
+
+      const currentTxt = target.innerText || "";
+      const alreadyHasSignal =
+        /\b(BUY|SELL|WAIT)\b/.test(currentTxt) && /(Entry|Stop\s*Loss|Take\s*Profit|TP1)/i.test(currentTxt);
+
+      if (!alreadyHasSignal) {
+        isRestoring = true;
+        target.innerHTML = saved.html;
+        if (!target.querySelector(".xau-saved-badge")) {
+          const tag = document.createElement("div");
+          tag.className = "xau-saved-badge";
+          tag.textContent = `📌 Hasil scan terakhir dipertahankan (${saved.savedAt} WIB)`;
+          Object.assign(tag.style, {
+            marginTop: "8px",
+            fontSize: "11px",
+            color: "#94a3b8",
+            fontFamily: "monospace"
+          });
+          target.appendChild(tag);
+        }
+        setTimeout(() => { isRestoring = false; }, 300);
+      }
+    } catch (_) {
+      isRestoring = false;
+    }
+  }
+
+  // Pantau perubahan DOM agar setiap hasil scan AI baru langsung tersimpan
+  let saveDebounce = null;
+  const observer = new MutationObserver(() => {
+    if (isRestoring) return;
+    clearTimeout(saveDebounce);
+    saveDebounce = setTimeout(saveAiPanelState, 500);
+  });
+  observer.observe(document.body, { childList: true, subtree: true });
+
+  // Pulihkan hasil AI saat halaman dibuka atau setelah chart selesai refresh
+  window.addEventListener("load", () => setTimeout(restoreAiPanelState, 400));
+  setTimeout(restoreAiPanelState, 600);
+
+  // --- 2. SOFT-REFRESH CHART TANPA MENGHAPUS HASIL AI ---
+  function refreshChartSoft() {
+    const fn = window.loadChartData || window.fetchChartData || window.refreshChart || window.updateChart;
+    if (typeof fn === "function") {
+      fn();
+      setTimeout(restoreAiPanelState, 1200);
+      return true;
+    }
+
+    // Cari tombol refresh atau tombol timeframe aktif (M1, M5, M15, H1, 1min, 5min, dll)
+    const refreshBtn = document.querySelector(
+      '#btnRefresh, #refreshChart, [data-action="refresh"], button[title*="Refresh" i], button[title*="Muat" i]'
+    );
+    if (refreshBtn) {
+      refreshBtn.click();
+      setTimeout(restoreAiPanelState, 1200);
+      return true;
+    }
+
+    const activeTfBtn = Array.from(document.querySelectorAll("button")).find(
+      (b) =>
+        (b.classList.contains("active") || b.getAttribute("aria-pressed") === "true") &&
+        /^(M1|M5|M15|M30|H1|H4|1m|5m|15m|1h|1min|5min|15min)$/i.test((b.textContent || "").trim())
+    );
+    if (activeTfBtn) {
+      activeTfBtn.click();
+      setTimeout(restoreAiPanelState, 1200);
+      return true;
+    }
+
+    const tfSelect = Array.from(document.querySelectorAll("select")).find((s) =>
+      /1min|5min|15min|1h|M5|M15/i.test(s.value || "")
+    );
+    if (tfSelect) {
+      tfSelect.dispatchEvent(new Event("change", { bubbles: true }));
+      setTimeout(restoreAiPanelState, 1200);
+      return true;
+    }
+
+    return false;
+  }
+
+  // --- 3. PANEL TIMER DI POJOK KANAN BAWAH ---
   const oldWidget = document.getElementById("xau-auto-scheduler");
   if (oldWidget) oldWidget.remove();
 
@@ -976,22 +1140,6 @@
     }
   }
 
-  function refreshChartNow() {
-    const fn = window.loadChartData || window.fetchChartData || window.refreshChart || window.updateChart;
-    if (typeof fn === "function") {
-      fn();
-      return true;
-    }
-    const refreshEl = document.querySelector(
-      '#btnRefresh, #refreshChart, [data-action="refresh"], .tf-btn.active, [data-tf].active, [data-interval].active'
-    );
-    if (refreshEl) {
-      refreshEl.click();
-      return true;
-    }
-    return false;
-  }
-
   function findAiScanButton() {
     const byId = document.querySelector('#btnAnalyze, #analyzeBtn, #btnScan, #scanBtn, [data-action="analyze"]');
     if (byId) return byId;
@@ -1001,8 +1149,7 @@
   }
 
   function triggerAiScanNow() {
-    // Segarkan data candle Twelve Data terlebih dahulu, lalu jalankan Analisa AI 2 detik kemudian
-    refreshChartNow();
+    refreshChartSoft();
     chartRemain = CHART_SEC;
 
     setTimeout(() => {
@@ -1012,9 +1159,7 @@
         return;
       }
       const btn = findAiScanButton();
-      if (btn && !btn.disabled) {
-        btn.click();
-      }
+      if (btn && !btn.disabled) btn.click();
     }, 2000);
   }
 
@@ -1044,7 +1189,8 @@
       chartRemain -= 1;
       if (chartRemain <= 0) {
         chartRemain = CHART_SEC;
-        if (!refreshChartNow()) window.location.reload();
+        saveAiPanelState();
+        if (!refreshChartSoft()) window.location.reload();
       }
     }
 
