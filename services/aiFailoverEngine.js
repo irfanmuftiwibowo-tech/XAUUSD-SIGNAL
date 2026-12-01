@@ -1,5 +1,11 @@
-const DEFAULT_PRIMARY_URL = "https://api.vengetic.biz.id/v1";
-const DEFAULT_BACKUP_URL = "https://openagentic.id/api/v1";
+const cleanUrl = (u) => {
+  const s = String(u || "").trim();
+  const m = s.match(/\((https?:\/\/[^)]+)\)/i) || s.match(/\[(https?:\/\/[^\]]+)\]/i);
+  return (m ? m[1] : s).replace(/[\[\]()]/g, "").trim().replace(/\/+$/, "").replace(/\/chat\/completions$/i, "");
+};
+
+const DEFAULT_PRIMARY_URL = cleanUrl("https://api.vengetic.biz.id/v1");
+const DEFAULT_BACKUP_URL = cleanUrl("https://openagentic.id/api/v1");
 
 const providerTelemetry = {
   primary: { name: "Vengetic-Main", status: "STANDBY", lastLatencyMs: null, lastError: null },
@@ -7,7 +13,7 @@ const providerTelemetry = {
 };
 
 function normalizeBaseUrl(rawUrl, fallbackUrl) {
-  return (rawUrl || fallbackUrl || "").trim().replace(/\/+$/, "").replace(/\/chat\/completions$/i, "");
+  return cleanUrl(rawUrl) || cleanUrl(fallbackUrl);
 }
 
 function getProvidersConfig(overrides = {}) {
@@ -209,7 +215,6 @@ function detectSMCZones(candles, atr14) {
   const lastPrice = candles[candles.length - 1].close;
   const zones = [];
 
-  // 1. Fair Value Gaps (FVG)
   for (let i = Math.max(2, candles.length - 45); i < candles.length - 1; i++) {
     const c1 = candles[i - 2];
     const c2 = candles[i - 1];
@@ -242,7 +247,6 @@ function detectSMCZones(candles, atr14) {
     }
   }
 
-  // 2. Order Blocks (OB)
   for (let i = Math.max(2, candles.length - 50); i < candles.length - 2; i++) {
     const ob = candles[i];
     const imp1 = candles[i + 1];
@@ -279,7 +283,6 @@ function detectSMCZones(candles, atr14) {
     }
   }
 
-  // 3. Rejection Blocks (RB - Liquidity Sweep Wick)
   for (let i = Math.max(1, candles.length - 30); i < candles.length; i++) {
     const c = candles[i];
     const fullRange = c.high - c.low;
@@ -394,7 +397,6 @@ function buildQuantContext(candles, interval) {
   const rsi14 = calculateRSI(closes, 14);
   const atr14 = Number(atr14Arr[atr14Arr.length - 1].toFixed(2));
 
-  // Range Volatility Ratio (RVR) sebagai filter momentum displacement XAU/USD
   const recentRanges = candles.slice(-21, -1).map((c) => c.high - c.low);
   const avgRange = recentRanges.length ? recentRanges.reduce((a, b) => a + b, 0) / recentRanges.length : atr14;
   const lastRange = last.high - last.low;
@@ -416,7 +418,6 @@ function buildQuantContext(candles, interval) {
     trendBias = "BEARISH_DOWNTREND";
   }
 
-  // Hitung Skor Konfluensi Kuantitatif (0 - 100)
   let score = 45;
   const checklist = [];
   if (trendBias.includes("STRONG")) {
@@ -514,6 +515,19 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = 25000) {
   }
 }
 
+function extractMessageText(choice) {
+  if (!choice) return "";
+  const msg = choice.message || choice.delta || {};
+  if (typeof msg.content === "string" && msg.content.trim()) return msg.content;
+  if (Array.isArray(msg.content)) {
+    const joined = msg.content.map((part) => (typeof part === "string" ? part : part?.text || "")).join("");
+    if (joined.trim()) return joined;
+  }
+  if (typeof choice.text === "string" && choice.text.trim()) return choice.text;
+  if (typeof msg.reasoning_content === "string" && msg.reasoning_content.trim()) return msg.reasoning_content;
+  return "";
+}
+
 function parseOpenAiCompatibleBody(rawBody) {
   const trimmed = (rawBody || "").trim();
   if (!trimmed) throw new Error("Respons AI kosong");
@@ -541,7 +555,7 @@ function parseOpenAiCompatibleBody(rawBody) {
     if (combined || lastObj) {
       return {
         ...(lastObj || {}),
-        choices: [{ message: { content: combined || lastObj?.choices?.[0]?.message?.content || "" } }]
+        choices: [{ message: { content: combined || extractMessageText(lastObj?.choices?.[0]) } }]
       };
     }
   }
@@ -579,13 +593,26 @@ function parseOpenAiCompatibleBody(rawBody) {
   throw new Error(`Format respons AI tidak dikenali: ${trimmed.slice(0, 120)}`);
 }
 
+function normalizeActionWord(rawAction) {
+  const up = String(rawAction || "").trim().toUpperCase();
+  if (up.includes("BUY") || up.includes("LONG")) return "BUY";
+  if (up.includes("SELL") || up.includes("SHORT")) return "SELL";
+  if (["WAIT", "HOLD", "NEUTRAL", "NO_TRADE", "NO TRADE", "SIDELINE"].some((w) => up.includes(w))) return "WAIT";
+  return null;
+}
+
 function extractSignalJson(rawText) {
   if (!rawText) throw new Error("Konten balasan AI kosong");
-  const cleaned = rawText
+  let cleaned = String(rawText)
     .replace(/<think>[\s\S]*?<\/think>/gi, "")
     .replace(/```json/gi, "")
     .replace(/```/g, "")
     .trim();
+
+  if (cleaned.toLowerCase().includes("<think>")) {
+    const firstBrace = cleaned.indexOf("{");
+    if (firstBrace !== -1) cleaned = cleaned.slice(firstBrace);
+  }
 
   let depth = 0, inStr = false, esc = false, start = -1;
   for (let i = 0; i < cleaned.length; i++) {
@@ -600,12 +627,45 @@ function extractSignalJson(rawText) {
     } else if (ch === "}") {
       depth--;
       if (depth === 0 && start !== -1) {
-        const parsed = JSON.parse(cleaned.slice(start, i + 1));
-        if (["BUY", "SELL", "WAIT"].includes(parsed.action)) return parsed;
+        try {
+          const parsed = JSON.parse(cleaned.slice(start, i + 1));
+          const normAct = normalizeActionWord(parsed.action ?? parsed.signal ?? parsed.decision ?? parsed.recommendation);
+          if (normAct) {
+            return { ...parsed, action: normAct };
+          }
+        } catch (_) {}
+        start = -1;
       }
     }
   }
-  throw new Error("JSON sinyal tidak ditemukan pada output AI");
+
+  // Fallback jika JSON terpotong di akhir respons
+  const actMatch = cleaned.match(/"(?:action|signal|decision)"\s*:\s*"([^"]+)"/i);
+  if (actMatch) {
+    const normAct = normalizeActionWord(actMatch[1]);
+    if (normAct) {
+      const numField = (k) => {
+        const m = cleaned.match(new RegExp(`"${k}"\\s*:\\s*([0-9]+(?:\\.[0-9]+)?)`, "i"));
+        return m ? Number(m[1]) : undefined;
+      };
+      const strField = (k) => {
+        const m = cleaned.match(new RegExp(`"${k}"\\s*:\\s*"([^"]+)"`, "i"));
+        return m ? m[1] : undefined;
+      };
+      return {
+        action: normAct,
+        confidence: numField("confidence") || 60,
+        setupType: strField("setupType") || "SMC & HMA 55",
+        entryPrice: numField("entryPrice"),
+        stopLoss: numField("stopLoss"),
+        takeProfit1: numField("takeProfit1"),
+        takeProfit2: numField("takeProfit2"),
+        reasoning: ["Output JSON dipulihkan otomatis dari respons panjang model."]
+      };
+    }
+  }
+
+  throw new Error(`JSON sinyal tidak ditemukan. Preview output: ${cleaned.slice(0, 140)}`);
 }
 
 function sanitizeSignal(sig, quant) {
@@ -656,17 +716,16 @@ function sanitizeSignal(sig, quant) {
   return out;
 }
 
-async function callSingleProvider(provider, quant) {
+async function callSingleProvider(provider, quant, timeoutMs = 25000) {
   if (!provider.apiKey) throw new Error(`API Key ${provider.name} belum diisi`);
   const startTime = Date.now();
-  const prompt = `Anda adalah Analis Kuantitatif Smart Money Concepts (SMC) XAU/USD (Gold) institusional.
-Evaluasi data struktur BOS/CHoCH, Order Block, FVG, Rejection Block, Fibonacci OTE, HMA 55, Chandelier Exit, ATR, dan sesi WIB berikut.
-Jawab HANYA dengan JSON valid tanpa markdown:
+  const prompt = `Output ONLY valid raw JSON (no markdown, no explanation, no <think>).
+Analyze XAU/USD SMC data and return:
 {
   "action": "BUY" | "SELL" | "WAIT",
   "confidence": 0-100,
   "setupType": "Nama pola SMC spesifik",
-  "marketPhase": "Fase struktur market saat ini",
+  "marketPhase": "Fase struktur market",
   "entryPrice": number,
   "entryZoneLow": number,
   "entryZoneHigh": number,
@@ -674,20 +733,20 @@ Jawab HANYA dengan JSON valid tanpa markdown:
   "takeProfit1": number,
   "takeProfit2": number,
   "takeProfit3": number,
-  "reasoning": ["Alasan SMC & OB/FVG", "Alasan HMA 55 & Chandelier Exit", "Alasan Fibonacci Premium/Discount", "Alasan Sesi & Volatilitas ATR"],
-  "invalidationNote": "Harga & kondisi pembatalan setup",
-  "alternativeScenario": "Skenario cadangan jika harga menembus invalidation level"
+  "reasoning": ["Alasan SMC & OB/FVG", "Alasan HMA 55 & Chandelier Exit", "Alasan Fibonacci", "Alasan Sesi & ATR"],
+  "invalidationNote": "Harga pembatalan setup",
+  "alternativeScenario": "Skenario cadangan"
 }
-Aturan Ketat: Jika market choppy/sideways atau Risk:Reward TP1 < 1.8 wajib action="WAIT".
-Data Market: ${JSON.stringify({
+Rules: If market is sideways/choppy or Risk:Reward TP1 < 1.8 set action="WAIT".
+Market Data: ${JSON.stringify({
     timeframe: quant.interval,
     price: quant.currentPrice,
     indicators: quant.indicators,
     structure: quant.structure,
-    smcZones: quant.smc.zones.slice(0, 5),
+    smcZones: quant.smc.zones.slice(0, 4),
     fibonacci: quant.fibonacci,
     session: quant.sessionInfo,
-    recentCandles: quant.recent20Candles.slice(-12)
+    recentCandles: quant.recent20Candles.slice(-10)
   })}`;
 
   const res = await fetchWithTimeout(
@@ -697,18 +756,21 @@ Data Market: ${JSON.stringify({
       headers: {
         "Content-Type": "application/json",
         Accept: "application/json",
-        "User-Agent": "XAUUSD-AI-Terminal/2.0",
+        "User-Agent": "XAUUSD-AI-Terminal/2.1",
         Authorization: `Bearer ${provider.apiKey}`
       },
       body: JSON.stringify({
         model: provider.model,
         stream: false,
-        temperature: 0.15,
-        max_tokens: 950,
-        messages: [{ role: "user", content: prompt }]
+        temperature: 0.1,
+        max_tokens: 2500,
+        messages: [
+          { role: "system", content: "You are an institutional XAU/USD SMC trading JSON API. Output strictly one valid JSON object and nothing else." },
+          { role: "user", content: prompt }
+        ]
       })
     },
-    25000
+    timeoutMs
   );
 
   const latencyMs = Date.now() - startTime;
@@ -718,7 +780,8 @@ Data Market: ${JSON.stringify({
   const data = parseOpenAiCompatibleBody(raw);
   if (data.error) throw new Error(typeof data.error === "string" ? data.error : data.error.message || "API Error");
 
-  const parsed = extractSignalJson(data?.choices?.[0]?.message?.content);
+  const contentText = extractMessageText(data?.choices?.[0]);
+  const parsed = extractSignalJson(contentText);
   const signal = sanitizeSignal(parsed, quant);
 
   providerTelemetry[provider.slot].status = "ONLINE";
@@ -740,7 +803,7 @@ async function generateResilientSignal(quant, mode = "failover", overrides = {})
 
   if (mode === "primary-only") {
     try {
-      const pRes = await callSingleProvider(primary, quant);
+      const pRes = await callSingleProvider(primary, quant, 30000);
       return { mode, activeProvider: pRes.providerName, model: pRes.model, latencyMs: pRes.latencyMs, failoverUsed: false, failoverEvents: [], signal: pRes.signal };
     } catch (e1) {
       providerTelemetry.primary.status = "DOWN";
@@ -748,14 +811,17 @@ async function generateResilientSignal(quant, mode = "failover", overrides = {})
     }
   } else if (mode === "backup-only") {
     try {
-      const bRes = await callSingleProvider(backup, quant);
+      const bRes = await callSingleProvider(backup, quant, 25000);
       return { mode, activeProvider: bRes.providerName, model: bRes.model, latencyMs: bRes.latencyMs, failoverUsed: false, failoverEvents: [], signal: bRes.signal };
     } catch (e2) {
       providerTelemetry.backup.status = "DOWN";
       events.push(`Backup (${backup.name}) error: ${e2.message}`);
     }
   } else if (mode === "consensus") {
-    const [r1, r2] = await Promise.allSettled([callSingleProvider(primary, quant), callSingleProvider(backup, quant)]);
+    const [r1, r2] = await Promise.allSettled([
+      callSingleProvider(primary, quant, 25000),
+      callSingleProvider(backup, quant, 25000)
+    ]);
     const pRes = r1.status === "fulfilled" ? r1.value : null;
     const bRes = r2.status === "fulfilled" ? r2.value : null;
     if (!pRes) {
@@ -797,7 +863,7 @@ async function generateResilientSignal(quant, mode = "failover", overrides = {})
     }
   } else {
     try {
-      const pRes = await callSingleProvider(primary, quant);
+      const pRes = await callSingleProvider(primary, quant, 15000);
       return {
         mode: "failover",
         activeProvider: pRes.providerName,
@@ -811,7 +877,7 @@ async function generateResilientSignal(quant, mode = "failover", overrides = {})
       providerTelemetry.primary.status = "DOWN";
       events.push(`Main (${primary.name}) error: ${e1.message}`);
       try {
-        const bRes = await callSingleProvider(backup, quant);
+        const bRes = await callSingleProvider(backup, quant, 25000);
         return {
           mode: "failover",
           activeProvider: bRes.providerName,
@@ -858,17 +924,17 @@ async function testProviderConnection(provider) {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "User-Agent": "XAUUSD-AI-Terminal/2.0",
+          "User-Agent": "XAUUSD-AI-Terminal/2.1",
           Authorization: `Bearer ${provider.apiKey}`
         },
         body: JSON.stringify({
           model: provider.model,
           stream: false,
-          max_tokens: 15,
-          messages: [{ role: "user", content: "Reply: OK" }]
+          max_tokens: 150,
+          messages: [{ role: "user", content: "Reply with exact word: OK" }]
         })
       },
-      15000
+      20000
     );
     const ms = Date.now() - t0;
     const raw = await res.text();
@@ -893,7 +959,7 @@ async function fetchAvailableModels(baseUrl, apiKey) {
     {
       headers: {
         Accept: "application/json",
-        "User-Agent": "XAUUSD-AI-Terminal/2.0",
+        "User-Agent": "XAUUSD-AI-Terminal/2.1",
         Authorization: `Bearer ${apiKey.trim()}`
       }
     },
