@@ -894,5 +894,172 @@
       await loadMarket();
     });
   </script>
+  <!-- Auto-Refresh Chart (5 Menit) & Auto-Analisa AI Agent (10m / 5m / 15m) -->
+<script>
+(function () {
+  const CHART_SEC = 300; // Chart auto-refresh setiap 5 menit
+  const AI_MODES = [
+    { label: "10m", sec: 600 },
+    { label: "5m", sec: 300 },
+    { label: "15m", sec: 900 },
+    { label: "OFF", sec: 0 }
+  ];
+
+  let chartOn = localStorage.getItem("xau_auto_chart") !== "false";
+  let aiModeIdx = Number(localStorage.getItem("xau_auto_ai_idx") ?? 0); // Default 10 menit
+  if (isNaN(aiModeIdx) || aiModeIdx < 0 || aiModeIdx >= AI_MODES.length) aiModeIdx = 0;
+
+  let chartRemain = CHART_SEC;
+  let aiRemain = AI_MODES[aiModeIdx].sec;
+
+  const oldWidget = document.getElementById("xau-auto-scheduler");
+  if (oldWidget) oldWidget.remove();
+
+  const wrap = document.createElement("div");
+  wrap.id = "xau-auto-scheduler";
+  Object.assign(wrap.style, {
+    position: "fixed",
+    bottom: "14px",
+    right: "14px",
+    zIndex: "9999",
+    display: "flex",
+    gap: "6px",
+    alignItems: "center",
+    padding: "6px 10px",
+    borderRadius: "999px",
+    border: "1px solid rgba(250, 204, 21, 0.45)",
+    background: "rgba(15, 23, 42, 0.94)",
+    color: "#f8fafc",
+    fontSize: "12px",
+    fontFamily: "monospace",
+    boxShadow: "0 4px 14px rgba(0,0,0,0.45)"
+  });
+
+  const btnBase = {
+    background: "rgba(30, 41, 59, 0.92)",
+    color: "#f8fafc",
+    border: "1px solid rgba(148, 163, 184, 0.3)",
+    borderRadius: "999px",
+    padding: "4px 10px",
+    fontSize: "11.5px",
+    fontFamily: "monospace",
+    cursor: "pointer"
+  };
+
+  const chartBtn = document.createElement("button");
+  chartBtn.type = "button";
+  chartBtn.title = "Klik untuk ON/OFF Auto-Refresh Chart 5 menit";
+  Object.assign(chartBtn.style, btnBase);
+
+  const aiBtn = document.createElement("button");
+  aiBtn.type = "button";
+  aiBtn.title = "Klik untuk ganti interval Auto-Analisa AI (10m / 5m / 15m / OFF)";
+  Object.assign(aiBtn.style, btnBase, { borderColor: "rgba(250, 204, 21, 0.55)" });
+
+  function fmt(sec) {
+    const m = String(Math.floor(sec / 60)).padStart(2, "0");
+    const s = String(sec % 60).padStart(2, "0");
+    return `${m}:${s}`;
+  }
+
+  function render() {
+    chartBtn.textContent = chartOn ? `📊 Chart: ${fmt(chartRemain)}` : "📊 Chart: OFF";
+    chartBtn.style.opacity = chartOn ? "1" : "0.6";
+
+    const mode = AI_MODES[aiModeIdx];
+    if (mode.sec === 0) {
+      aiBtn.textContent = "🤖 AI Auto: OFF";
+      aiBtn.style.color = "#94a3b8";
+    } else {
+      aiBtn.textContent = `🤖 AI (${mode.label}): ${fmt(aiRemain)}`;
+      aiBtn.style.color = "#facc15";
+    }
+  }
+
+  function refreshChartNow() {
+    const fn = window.loadChartData || window.fetchChartData || window.refreshChart || window.updateChart;
+    if (typeof fn === "function") {
+      fn();
+      return true;
+    }
+    const refreshEl = document.querySelector(
+      '#btnRefresh, #refreshChart, [data-action="refresh"], .tf-btn.active, [data-tf].active, [data-interval].active'
+    );
+    if (refreshEl) {
+      refreshEl.click();
+      return true;
+    }
+    return false;
+  }
+
+  function findAiScanButton() {
+    const byId = document.querySelector('#btnAnalyze, #analyzeBtn, #btnScan, #scanBtn, [data-action="analyze"]');
+    if (byId) return byId;
+    return Array.from(document.querySelectorAll("button")).find((b) =>
+      /analisa\s*(sinyal)?\s*ai|scan\s*ai/i.test(b.textContent || "")
+    );
+  }
+
+  function triggerAiScanNow() {
+    // Segarkan data candle Twelve Data terlebih dahulu, lalu jalankan Analisa AI 2 detik kemudian
+    refreshChartNow();
+    chartRemain = CHART_SEC;
+
+    setTimeout(() => {
+      const globalFn = window.runAiAnalysis || window.analyzeSignal || window.scanAiSignal;
+      if (typeof globalFn === "function") {
+        globalFn();
+        return;
+      }
+      const btn = findAiScanButton();
+      if (btn && !btn.disabled) {
+        btn.click();
+      }
+    }, 2000);
+  }
+
+  chartBtn.addEventListener("click", () => {
+    chartOn = !chartOn;
+    localStorage.setItem("xau_auto_chart", String(chartOn));
+    if (chartOn) chartRemain = CHART_SEC;
+    render();
+  });
+
+  aiBtn.addEventListener("click", () => {
+    aiModeIdx = (aiModeIdx + 1) % AI_MODES.length;
+    localStorage.setItem("xau_auto_ai_idx", String(aiModeIdx));
+    aiRemain = AI_MODES[aiModeIdx].sec;
+    render();
+  });
+
+  wrap.appendChild(chartBtn);
+  wrap.appendChild(aiBtn);
+  document.body.appendChild(wrap);
+  render();
+
+  setInterval(() => {
+    if (document.hidden) return;
+
+    if (chartOn) {
+      chartRemain -= 1;
+      if (chartRemain <= 0) {
+        chartRemain = CHART_SEC;
+        if (!refreshChartNow()) window.location.reload();
+      }
+    }
+
+    const currentAiSec = AI_MODES[aiModeIdx].sec;
+    if (currentAiSec > 0) {
+      aiRemain -= 1;
+      if (aiRemain <= 0) {
+        aiRemain = currentAiSec;
+        triggerAiScanNow();
+      }
+    }
+
+    render();
+  }, 1000);
+})();
+</script>
 </body>
 </html>
